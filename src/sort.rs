@@ -28,14 +28,25 @@ impl<T: PartialOrd> PartialEq for OrdHelper<T> {
 impl<T: PartialOrd> Eq for OrdHelper<T> {}
 
 pub fn kd_sort_by<T: KdPoint>(items: &mut [T]) {
-    fn recurse<T: KdPoint>(items: &mut [T], mut axis: usize) {
+    /// `threads` is how many threads the part of the tree in `items` is shared out over. Each split halves
+    /// it, and a part that is left with one thread is sorted without further tasks.
+    fn recurse<T: KdPoint>(items: &mut [T], mut axis: usize, threads: usize) {
         let Some(index) = split_at_mid_index(items.len()) else {
             return;
         };
         let (before, _, after) =
             items.select_nth_unstable_by_key(index, move |item| OrdHelper(item.at(axis)));
         axis = T::next_axis(axis);
-        rayon::join(move || recurse(before, axis), move || recurse(after, axis));
+        if threads > 1 {
+            let threads = threads.div_ceil(2);
+            rayon::join(
+                move || recurse(before, axis, threads),
+                move || recurse(after, axis, threads),
+            );
+        } else {
+            recurse(before, axis, threads);
+            recurse(after, axis, threads);
+        }
     }
-    recurse(items, 0);
+    recurse(items, 0, rayon::current_num_threads());
 }
